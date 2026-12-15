@@ -1203,6 +1203,15 @@ pub fn persistence_write_inode_sync(
         break;
     }
 
+    // Report the just-committed filesystem update counter to KBS before this write
+    // is considered complete. The local commit above already happened and cannot
+    // be undone, but the write as a whole must not be reported as successful to
+    // its caller unless KBS has acknowledged the new counter value. This is a
+    // no-op if this boot has no anti-replay-protected resource at all.
+    let fs_update_counter = persistence_filesystem_update_counter()
+        .expect("just committed successfully, counter must be available");
+    crate::attest::attestation_sync_fs_counter(&fs_update_counter)?;
+
     Ok(data)
 }
 
