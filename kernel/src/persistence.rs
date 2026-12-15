@@ -942,6 +942,73 @@ pub fn persistence_available() -> bool {
     SVSM_COCOONFS_INSTANCE.try_get_inner().is_ok()
 }
 
+/// Instantiate a [`cocoonfs::ReadFilesystemUpdateCounterFuture`].
+///
+/// Boxed for the same reason as the other `instantiate_cocoonfs_*_fut` helpers in this file:
+/// instantiating it in an `inline(never)` function and `Box`ing it right after hopefully frees
+/// up the stack allocations required for the moves again quickly.
+#[allow(clippy::type_complexity)]
+#[inline(never)]
+fn instantiate_cocoonfs_read_filesystem_update_counter_fut(
+    fs_instance: &pin::Pin<SvsmCocoonFsSyncRcPtrRefType<'_>>,
+) -> Result<
+    Box<
+        cocoonfs::ReadFilesystemUpdateCounterFuture<
+            SvsmSyncTypes,
+            SvsmNvBlkDev<&'static dyn BlockDriver>,
+        >,
+    >,
+    NvFsError,
+> {
+    let read_counter_fut = SvsmCocoonFsType::read_filesystem_update_counter(fs_instance);
+    box_try_new(read_counter_fut).map_err(NvFsError::from)
+}
+
+/// Returns the mounted filesystem's current update/generation counter (16 raw bytes, a
+/// monotonic 128-bit counter, little-endian, incremented once per committed transaction
+/// or `None` if persistence isn't available or the read itself failed.
+pub fn persistence_filesystem_update_counter() -> Option<[u8; 16]> {
+    let fs_instance = match SVSM_COCOONFS_INSTANCE.try_get_inner().ok() {
+        Some(fs_instance) => <pin::Pin<SvsmCocoonFsSyncRcPtrType> as sync_types::SyncRcPtr<
+            SvsmCocoonFsType,
+        >>::as_ref(fs_instance),
+        None => return None,
+    };
+
+    let mut rng = match get_svsm_rng() {
+        Ok(rng) => rng,
+        Err(e) => {
+            log::error!(
+                "persistence: failed to get rng instance for filesystem update counter read: {e:?}"
+            );
+            return None;
+        }
+    };
+
+    loop {
+        let result = instantiate_cocoonfs_read_filesystem_update_counter_fut(&fs_instance)
+            .and_then(|mut read_counter_fut| {
+                task_busypoll_to_completion(|cx| {
+                    NvFsFuture::poll(
+                        pin::Pin::new(&mut *read_counter_fut),
+                        &fs_instance,
+                        &mut rng,
+                        cx,
+                    )
+                })
+            });
+
+        match result {
+            Ok(counter) => return Some(counter),
+            Err(NvFsError::Retry) => {}
+            Err(e) => {
+                log::error!("persistence: failed to read filesystem update counter: {e:?}");
+                return None;
+            }
+        }
+    }
+}
+
 /// Instantiate a [`CocoonFs::StartTransactionFut`].
 ///
 /// The [`CocoonFs::StartTransactionFut`] is not exactly small -- by instantiating it in an
