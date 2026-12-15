@@ -617,11 +617,13 @@ fn svsm_init(launch_info: &KernelLaunchInfo) {
                             log::error!("failed to roll nonce on KBS: {e:?}");
                         }
 
-                        // 4. Keep the transport stream connected to maintain active lease with proxy
-                        driver.keep_alive();
+                        // 4. Keep the transport stream connected to maintain
+                        // active lease with proxy, and keep the driver reachable
+                        // for further session-authenticated calls after boot.
+                        driver.keep_alive(Some(&info.resource_id));
                     } else {
                         persistence_init(bootstrap_info, &secret).unwrap();
-                        driver.keep_alive();
+                        driver.keep_alive(None);
                     }
                 }
             }
