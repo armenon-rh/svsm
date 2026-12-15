@@ -37,6 +37,9 @@ pub fn attest(
         if let Ok(req) = serde_json::from_slice::<RollNonceRequest>(&payload) {
             let resp = http.roll_nonce(req)?;
             proxy_write(stream, resp)?;
+        } else if let Ok(req) = serde_json::from_slice::<SyncFsCounterRequest>(&payload) {
+            let resp = http.sync_fs_counter(req)?;
+            proxy_write(stream, resp)?;
         } else {
             log::warn!("received unrecognized message from SVSM, ignoring");
         }
